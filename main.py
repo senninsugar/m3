@@ -50,7 +50,6 @@ def stream_by_id(video_id: str):
     """動画IDからCookie情報と直リンクURLを取得してレスポンスを返す"""
     url = f"https://www.youtube.com/watch?v={video_id}"
     ydl_opts = {
-        'format': 'best[ext=mp4]/best',
         'quiet': True,
         'no_warnings': True,
     }
@@ -76,13 +75,12 @@ def get_m3u8_by_id(video_id: str):
     """動画IDからYouTube公式のmanifest.googlevideo.com等のm3u8 URLを探して返す"""
     url = f"https://www.youtube.com/watch?v={video_id}"
     
-    # iOSクライアントを指定することで HLS (m3u8) 形式のマニフェストURLを優先取得する
     ydl_opts = {
         'quiet': True,
         'no_warnings': True,
         'extractor_args': {
             'youtube': {
-                'player_client': ['ios', 'mweb']
+                'player_client': ['ios', 'mweb', 'web']
             }
         }
     }
@@ -92,40 +90,35 @@ def get_m3u8_by_id(video_id: str):
             headers = info.get('http_headers', {})
             cookie_info = headers.get('Cookie', info.get('cookies', ''))
 
-            m3u8_url = None
+            m3u8_url = info.get('manifest_url')
+            formats = info.get('formats', [])
 
-            # 1. manifest_url から取得を試みる
-            if info.get('manifest_url'):
-                m3u8_url = info.get('manifest_url')
-
-            # 2. フォーマット一覧の中から manifest.googlevideo.com または m3u8 プロトコルを優先検索
+            # 1. manifest.googlevideo.com を含む URL を最優先で検索
             if not m3u8_url:
-                formats = info.get('formats', [])
-                
-                # 最優先: manifest.googlevideo.com を含む URL
                 for fmt in formats:
                     fmt_url = fmt.get('url', '')
                     if "manifest.googlevideo.com" in fmt_url:
                         m3u8_url = fmt_url
                         break
 
-                # 次点: プロトコルが m3u8 / m3u8_native の URL
-                if not m3u8_url:
-                    for fmt in formats:
-                        fmt_url = fmt.get('url', '')
-                        protocol = fmt.get('protocol', '')
-                        if protocol in ['m3u8', 'm3u8_native'] or '.m3u8' in fmt_url:
-                            m3u8_url = fmt_url
-                            break
+            # 2. HLSプロトコル (m3u8) の URL を検索
+            if not m3u8_url:
+                for fmt in formats:
+                    fmt_url = fmt.get('url', '')
+                    protocol = fmt.get('protocol', '')
+                    if protocol in ['m3u8', 'm3u8_native'] or '.m3u8' in fmt_url:
+                        m3u8_url = fmt_url
+                        break
 
-            # 3. それでも見つからない場合のフォールバック（プロキシ生成URL）
+            # 3. それでも見つからない場合のフォールバック（直リンク または プロキシ再生URL）
+            direct_url = info.get('url') or (formats[-1].get('url') if formats else None)
             if not m3u8_url:
                 m3u8_url = f"/playlist.m3u8?url={url}"
 
             return JSONResponse(content={
                 "video_id": video_id,
                 "title": info.get("title"),
-                "url": info.get("url"),
+                "url": direct_url,
                 "m3u8_url": m3u8_url,
                 "cookies": cookie_info,
                 "headers": headers,
@@ -140,8 +133,8 @@ def get_m3u8_by_id(video_id: str):
 def get_m3u8(url: str):
     """.m3u8 プレイリストのテキストのみを取得・書き換えて返す（転送量: 数KB）"""
     ydl_opts = {
-        'format': 'best[ext=mp4]/best',
         'quiet': True,
+        'no_warnings': True,
     }
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -174,8 +167,8 @@ def get_m3u8(url: str):
 def get_player(url: str):
     """動作確認用：ブラウザで開くだけで直接テスト再生できる軽量プレイヤー"""
     ydl_opts = {
-        'format': 'best[ext=mp4]/best',
         'quiet': True,
+        'no_warnings': True,
     }
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
