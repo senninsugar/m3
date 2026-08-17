@@ -73,11 +73,18 @@ def stream_by_id(video_id: str):
 
 @app.get("/m3u8/{video_id}")
 def get_m3u8_by_id(video_id: str):
-    """動画IDからmanifest.googlevideo.com等のm3u8直リンクURLを取得してJSONで返す"""
+    """動画IDからYouTube公式のmanifest.googlevideo.com等のm3u8 URLを探して返す"""
     url = f"https://www.youtube.com/watch?v={video_id}"
+    
+    # iOSクライアントを指定することで HLS (m3u8) 形式のマニフェストURLを優先取得する
     ydl_opts = {
-        'format': 'best[ext=mp4]/best',
         'quiet': True,
+        'no_warnings': True,
+        'extractor_args': {
+            'youtube': {
+                'player_client': ['ios', 'mweb']
+            }
+        }
     }
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -85,20 +92,35 @@ def get_m3u8_by_id(video_id: str):
             headers = info.get('http_headers', {})
             cookie_info = headers.get('Cookie', info.get('cookies', ''))
 
-            # manifest.googlevideo.com の m3u8 URL を取得
-            m3u8_url = info.get('manifest_url') or info.get('url')
+            m3u8_url = None
 
-            # フォーマット一覧から hls (.m3u8) や manifest.googlevideo.com を含むURLを検索
-            if not m3u8_url or "manifest.googlevideo.com" not in m3u8_url:
+            # 1. manifest_url から取得を試みる
+            if info.get('manifest_url'):
+                m3u8_url = info.get('manifest_url')
+
+            # 2. フォーマット一覧の中から manifest.googlevideo.com または m3u8 プロトコルを優先検索
+            if not m3u8_url:
                 formats = info.get('formats', [])
+                
+                # 最優先: manifest.googlevideo.com を含む URL
                 for fmt in formats:
                     fmt_url = fmt.get('url', '')
-                    if "manifest.googlevideo.com" in fmt_url or fmt.get('protocol') == 'm3u8_native':
+                    if "manifest.googlevideo.com" in fmt_url:
                         m3u8_url = fmt_url
                         break
 
+                # 次点: プロトコルが m3u8 / m3u8_native の URL
+                if not m3u8_url:
+                    for fmt in formats:
+                        fmt_url = fmt.get('url', '')
+                        protocol = fmt.get('protocol', '')
+                        if protocol in ['m3u8', 'm3u8_native'] or '.m3u8' in fmt_url:
+                            m3u8_url = fmt_url
+                            break
+
+            # 3. それでも見つからない場合のフォールバック（プロキシ生成URL）
             if not m3u8_url:
-                raise HTTPException(status_code=404, detail="manifest.googlevideo.com / m3u8 URL not found")
+                m3u8_url = f"/playlist.m3u8?url={url}"
 
             return JSONResponse(content={
                 "video_id": video_id,
