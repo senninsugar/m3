@@ -2,9 +2,19 @@ import os
 import requests
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
 import yt_dlp
 
 app = FastAPI(title="yt-dlp Stream Proxy API")
+
+# CORS（オリジン間リソース共有）の設定を追加
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # すべてのドメインからのリクエストを許可
+    allow_credentials=True,
+    allow_methods=["*"],  # すべてのHTTPメソッド（GET等）を許可
+    allow_headers=["*"],  # すべてのヘッダーを許可
+)
 
 @app.get("/")
 def read_root():
@@ -63,7 +73,7 @@ def stream_by_id(video_id: str):
 
 @app.get("/m3u8/{video_id}")
 def get_m3u8_by_id(video_id: str):
-    """動画IDから.m3u8プレイリストを生成・取得して返す（他アプリ再生用）"""
+    """動画IDからURLおよび開くための各種情報（Cookie/Headers/m3u8URL等）をJSONで返す"""
     url = f"https://www.youtube.com/watch?v={video_id}"
     ydl_opts = {
         'format': 'best[ext=mp4]/best',
@@ -74,24 +84,21 @@ def get_m3u8_by_id(video_id: str):
             info = ydl.extract_info(url, download=False)
             direct_url = info.get('url')
             headers = info.get('http_headers', {})
+            cookie_info = headers.get('Cookie', info.get('cookies', ''))
 
-        if not direct_url:
-            raise HTTPException(status_code=404, detail="Direct URL not found")
+            if not direct_url:
+                raise HTTPException(status_code=404, detail="Direct URL not found")
 
-        # HLS(.m3u8)形式の場合、プレイリストテキストを直接転送
-        if ".m3u8" in direct_url or info.get("is_live"):
-            res = requests.get(direct_url, headers=headers)
-            return Response(content=res.text, media_type="application/x-mpegURL")
-        else:
-            # プログレッシブMP4の場合はM3U8互換にラップして出力
-            m3u8_content = f"""#EXTM3U
-#EXT-X-VERSION:3
-#EXT-X-TARGETDURATION:{int(info.get('duration', 3600))}
-#EXTINF:{info.get('duration', 0.0)},
-{direct_url}
-#EXT-X-ENDLIST
-"""
-            return Response(content=m3u8_content, media_type="application/x-mpegURL")
+            return JSONResponse(content={
+                "video_id": video_id,
+                "title": info.get("title"),
+                "url": direct_url,
+                "m3u8_url": f"/playlist.m3u8?url={url}",
+                "cookies": cookie_info,
+                "headers": headers,
+                "user_agent": headers.get("User-Agent", ""),
+                "is_live": info.get("is_live", False)
+            })
             
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
