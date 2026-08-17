@@ -73,7 +73,7 @@ def stream_by_id(video_id: str):
 
 @app.get("/m3u8/{video_id}")
 def get_m3u8_by_id(video_id: str):
-    """動画IDからURLおよび開くための各種情報（Cookie/Headers/m3u8URL等）をJSONで返す"""
+    """動画IDからmanifest.googlevideo.com等のm3u8直リンクURLを取得してJSONで返す"""
     url = f"https://www.youtube.com/watch?v={video_id}"
     ydl_opts = {
         'format': 'best[ext=mp4]/best',
@@ -82,18 +82,29 @@ def get_m3u8_by_id(video_id: str):
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=False)
-            direct_url = info.get('url')
             headers = info.get('http_headers', {})
             cookie_info = headers.get('Cookie', info.get('cookies', ''))
 
-            if not direct_url:
-                raise HTTPException(status_code=404, detail="Direct URL not found")
+            # manifest.googlevideo.com の m3u8 URL を取得
+            m3u8_url = info.get('manifest_url') or info.get('url')
+
+            # フォーマット一覧から hls (.m3u8) や manifest.googlevideo.com を含むURLを検索
+            if not m3u8_url or "manifest.googlevideo.com" not in m3u8_url:
+                formats = info.get('formats', [])
+                for fmt in formats:
+                    fmt_url = fmt.get('url', '')
+                    if "manifest.googlevideo.com" in fmt_url or fmt.get('protocol') == 'm3u8_native':
+                        m3u8_url = fmt_url
+                        break
+
+            if not m3u8_url:
+                raise HTTPException(status_code=404, detail="manifest.googlevideo.com / m3u8 URL not found")
 
             return JSONResponse(content={
                 "video_id": video_id,
                 "title": info.get("title"),
-                "url": direct_url,
-                "m3u8_url": f"/playlist.m3u8?url={url}",
+                "url": info.get("url"),
+                "m3u8_url": m3u8_url,
                 "cookies": cookie_info,
                 "headers": headers,
                 "user_agent": headers.get("User-Agent", ""),
